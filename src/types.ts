@@ -211,4 +211,18 @@ export type Settings = {
   automationEnabled: boolean
   /** 켜 둔 선택형 어댑터(Hermes, LM Studio, Ollama). 켜야 에이전트 화면에서 고를 수 있다 */
   enabledAdapters: AdapterType[]
+  /** 하위 작업을 누구에게 맡길지 판단 모델이 고르는 설정 */
+  routing: RoutingSettings
+}
+
+export type RoutingSettings = {
+  /** 켜면 에이전트가 create_task로 일을 맡길 때 판단 모델이 담당자를 고른다 */
+  enabled: boolean
+  /** Vercel AI Gateway의 판단 모델 id (예: convaiinnovations/laya-free) */
+  model: string
+  /** 판단 모델의 확신이 이보다 낮으면 위임한 에이전트가 고른 담당자를 쓴다 (0~1) */
+  minConfidence: number
+  /** AI Gateway API 키. 서버는 화면에 보내지 않고 hasApiKey로만 알려 준다 */
+  apiKey: string
+  hasApiKey?: boolean
 }

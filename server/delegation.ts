@@ -4,6 +4,7 @@ import type { Agent, Task, TaskPriority } from '../src/types.ts'
 import { bracketTaskKeys, taskKey } from '../src/taskStore.ts'
 import { log, persist, state } from './db.ts'
 import { notify } from './notify.ts'
+import { chooseAssignee, routingActive, routingModelName } from './routing.ts'
 
 /** 에이전트 도구(MCP 서버)가 부를 서버 주소. 서버가 뜰 때 정한다 */
 let apiUrl = 'http://127.0.0.1:5180'
@@ -25,7 +26,7 @@ export function issueGrant(grant: Grant) {
 
 /** 이 실행에서 쓸 수 있는 도구. 승인 요청은 누구나, 위임 도구는 위임할 수 있을 때만 */
 function toolsFor(grant: Grant) {
-  return grant.canDelegate ? [...DELEGATION_TOOLS, APPROVAL_TOOL] : [APPROVAL_TOOL]
+  return grant.canDelegate ? [...delegationTools(), APPROVAL_TOOL] : [APPROVAL_TOOL]
 }
 
 export function agentTools(token: string) {
@@ -57,43 +58,55 @@ export function hasTeam(agentId: string) {
   return state.agents.some((a) => a.reportsTo === agentId)
 }
 
-/** 에이전트에게 주는 위임 도구 (OpenAI 함수 호출 형식, MCP 서버도 이 정의를 그대로 쓴다) */
-export const DELEGATION_TOOLS = [
-  {
-    type: 'function' as const,
-    function: {
-      name: 'list_team',
-      description: '나에게 보고하는 하위 에이전트 목록과 역할, 지금 맡은 일의 수를 본다.',
-      parameters: { type: 'object', properties: {} },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'create_task',
-      description:
-        '하위 에이전트에게 작업을 맡긴다. 지금 작업의 하위 작업으로 만들어지고, 담당 에이전트가 자기 차례에 실행한다.',
-      parameters: {
-        type: 'object',
-        properties: {
-          title: { type: 'string', description: '작업 제목' },
-          description: { type: 'string', description: '무엇을 어떻게 할지, 완료 기준까지 자세히' },
-          assignee_id: { type: 'string', description: 'list_team으로 확인한 하위 에이전트 id' },
-          priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
-        },
-        required: ['title', 'description', 'assignee_id'],
+/**
+ * 에이전트에게 주는 위임 도구 (OpenAI 함수 호출 형식, MCP 서버도 이 정의를 그대로 쓴다).
+ * 판단 모델이 켜져 있으면 담당자는 판단 모델이 고르고, assignee_id는 확신이 낮을 때 쓰는 추천으로만 받는다
+ */
+function delegationTools() {
+  const routed = routingActive()
+  return [
+    {
+      type: 'function' as const,
+      function: {
+        name: 'list_team',
+        description: '나에게 보고하는 하위 에이전트 목록과 역할, 지금 맡은 일의 수를 본다.',
+        parameters: { type: 'object', properties: {} },
       },
     },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'list_subtasks',
-      description: '지금 작업에서 맡긴 하위 작업들의 상태와 마지막 실행 결과를 본다.',
-      parameters: { type: 'object', properties: {} },
+    {
+      type: 'function' as const,
+      function: {
+        name: 'create_task',
+        description: routed
+          ? '하위 작업을 만들어 맡긴다. 담당 에이전트는 판단 모델이 작업 내용과 팀원 역할을 보고 고른다. 지금 작업의 하위 작업으로 만들어지고, 담당 에이전트가 자기 차례에 실행한다.'
+          : '하위 에이전트에게 작업을 맡긴다. 지금 작업의 하위 작업으로 만들어지고, 담당 에이전트가 자기 차례에 실행한다.',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: '작업 제목' },
+            description: { type: 'string', description: '무엇을 어떻게 할지, 완료 기준까지 자세히' },
+            assignee_id: {
+              type: 'string',
+              description: routed
+                ? '(선택) 추천 담당자 id. 판단 모델의 확신이 낮거나 판단에 실패했을 때 이 에이전트에게 맡긴다'
+                : 'list_team으로 확인한 하위 에이전트 id',
+            },
+            priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
+          },
+          required: routed ? ['title', 'description'] : ['title', 'description', 'assignee_id'],
+        },
+      },
     },
-  },
-]
+    {
+      type: 'function' as const,
+      function: {
+        name: 'list_subtasks',
+        description: '지금 작업에서 맡긴 하위 작업들의 상태와 마지막 실행 결과를 본다.',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+  ]
+}
 
 /** 사람의 확인이 필요할 때 승인 메뉴에 요청을 올리는 도구. 위임과 상관없이 모든 에이전트가 쓴다 */
 const APPROVAL_TOOL = {
@@ -116,7 +129,7 @@ const APPROVAL_TOOL = {
   },
 }
 
-export const AGENT_TOOL_NAMES = [...DELEGATION_TOOLS, APPROVAL_TOOL].map((t) => t.function.name)
+export const AGENT_TOOL_NAMES = [...delegationTools(), APPROVAL_TOOL].map((t) => t.function.name)
 
 const PRIORITIES = new Set<TaskPriority>(['urgent', 'high', 'medium', 'low'])
 
@@ -176,13 +189,16 @@ export async function callAgentTool(
   if (!grant.canDelegate) return { text: `이 실행에서는 쓸 수 없는 도구입니다: ${name}`, isError: true }
   const team = descendantsOf(agent.id)
 
+  /** 팀원 한 명을 설명하는 글. list_team과 판단 모델의 선택지 설명에 같이 쓴다 */
+  const describe = (a: Agent) => {
+    const boss = a.reportsTo === agent.id ? '직속' : `${state.agents.find((x) => x.id === a.reportsTo)?.name ?? ''} 아래`
+    const auto = a.heartbeatEnabled ? '자동 실행 켜짐' : '자동 실행 꺼짐(사람이 실행해야 함)'
+    return `${a.name} (${a.title || '직책 없음'}, ${boss}) | ${a.description || '설명 없음'} | 맡은 일 ${openCount(a.id)}개 | ${auto}`
+  }
+
   if (name === 'list_team') {
     if (team.length === 0) return { text: '하위 에이전트가 없습니다.', isError: false }
-    const lines = team.map((a) => {
-      const boss = a.reportsTo === agent.id ? '직속' : `${state.agents.find((x) => x.id === a.reportsTo)?.name ?? ''} 아래`
-      const auto = a.heartbeatEnabled ? '자동 실행 켜짐' : '자동 실행 꺼짐(사람이 실행해야 함)'
-      return `- id: ${a.id} | ${a.name} (${a.title || '직책 없음'}, ${boss}) | ${a.description || '설명 없음'} | 맡은 일 ${openCount(a.id)}개 | ${auto}`
-    })
+    const lines = team.map((a) => `- id: ${a.id} | ${describe(a)}`)
     return { text: lines.join('\n'), isError: false }
   }
 
@@ -190,8 +206,48 @@ export async function callAgentTool(
     // 에이전트가 제목 앞에 붙이는 상위 작업 번호는 [AC-10]처럼 묶는다
     const title = bracketTaskKeys(String(args.title ?? '').trim())
     const description = String(args.description ?? '').trim()
-    const assignee = team.find((a) => a.id === String(args.assignee_id ?? ''))
+    const suggestedId = String(args.assignee_id ?? '').trim()
+    const suggested = team.find((a) => a.id === suggestedId)
     if (!title) return { text: '제목이 필요합니다.', isError: true }
+    if (suggestedId && !suggested) return { text: '하위 에이전트에게만 맡길 수 있습니다. list_team으로 id를 확인하세요.', isError: true }
+
+    // 판단 모델이 켜져 있으면 담당자를 판단 모델이 고른다.
+    // 확신이 낮거나 실패하면 위임한 에이전트의 추천을 쓰고, 추천도 없으면 추천을 넣어 다시 부르게 한다
+    let assignee = suggested
+    let routingNote = ''
+    if (routingActive()) {
+      const model = routingModelName()
+      const min = state.settings.routing.minConfidence
+      try {
+        const routed = await chooseAssignee(
+          { title, description, parentTitle: parent.title },
+          team.map((a) => ({ agent: a, detail: describe(a) })),
+        )
+        const pct = (n: number) => `${Math.round(n * 100)}%`
+        if (routed.confidence >= min) {
+          assignee = routed.agent
+          routingNote = `${model}가 ${routed.agent.name}을(를) 골랐습니다 (확신 ${pct(routed.confidence)})`
+        } else if (suggested) {
+          routingNote = `${model}의 확신이 낮아(${routed.agent.name} ${pct(routed.confidence)}) 추천한 ${suggested.name}에게 맡겼습니다`
+        } else {
+          const top = routed.probabilities
+            .slice(0, 3)
+            .map((p) => `${p.agent.name}(id: ${p.agent.id}) ${pct(p.probability)}`)
+            .join(', ')
+          return {
+            text: `판단 모델(${model})의 확신이 낮아 담당자를 정하지 못했습니다 (${top || `${routed.agent.name} ${pct(routed.confidence)}`}). list_team을 보고 assignee_id를 넣어 다시 맡기세요.`,
+            isError: true,
+          }
+        }
+      } catch (err) {
+        const reason = (err as Error).message
+        log('task', `${agent.name}의 위임에서 판단 모델(${model}) 호출이 실패했습니다: ${reason}`, { taskId: parent.id, agentId: agent.id })
+        if (!suggested) {
+          return { text: `판단 모델(${model}) 호출이 실패했습니다: ${reason}. list_team을 보고 assignee_id를 넣어 다시 맡기세요.`, isError: true }
+        }
+        routingNote = `${model} 호출이 실패해 추천한 ${suggested.name}에게 맡겼습니다`
+      }
+    }
     if (!assignee) return { text: '하위 에이전트에게만 맡길 수 있습니다. list_team으로 id를 확인하세요.', isError: true }
     const priority = PRIORITIES.has(args.priority as TaskPriority) ? (args.priority as TaskPriority) : parent.priority
     const now = new Date().toISOString()
@@ -212,14 +268,15 @@ export async function callAgentTool(
     state.tasks.unshift(task)
     // 담당 에이전트가 다음 하트비트를 기다리지 않고 곧 일을 시작하게 한다
     if (assignee.heartbeatEnabled) assignee.lastHeartbeatAt = undefined
-    log('task', `${agent.name}가 ${taskKey(parent)}에서 ${assignee.name}에게 ${taskKey(task)} ${title}을 맡겼습니다.`, {
+    const note = routingNote ? ` (${routingNote})` : ''
+    log('task', `${agent.name}가 ${taskKey(parent)}에서 ${assignee.name}에게 ${taskKey(task)} ${title}을 맡겼습니다.${note}`, {
       taskId: task.id,
       agentId: assignee.id,
     })
     notify('task.delegated', `${agent.name} → ${assignee.name}: ${taskKey(task)} ${title}`, { taskId: task.id })
     persist()
     const when = assignee.heartbeatEnabled ? '곧 실행됩니다' : '자동 실행이 꺼져 있어 사람이 실행해야 합니다'
-    return { text: `${taskKey(task)}을 ${assignee.name}에게 맡겼습니다 (${when}). id: ${task.id}`, isError: false }
+    return { text: `${taskKey(task)}을 ${assignee.name}에게 맡겼습니다 (${when}).${note} id: ${task.id}`, isError: false }
   }
 
   if (name === 'list_subtasks') {
@@ -247,14 +304,25 @@ export function mcpServerSpec(d: { token: string; apiUrl: string }) {
   }
 }
 
-/** 하위 에이전트가 있는 에이전트에게 덧붙이는 안내 */
-export const DELEGATION_GUIDE = `## 팀에 일 맡기기
+/** 하위 에이전트가 있는 에이전트에게 덧붙이는 안내. 판단 모델이 켜져 있으면 담당자는 판단 모델이 고른다고 알린다 */
+export function delegationGuide() {
+  if (routingActive()) {
+    return `## 팀에 일 맡기기
+당신에게는 하위 에이전트가 있습니다. agentcrew 도구를 쓸 수 있습니다.
+- list_team: 하위 에이전트와 역할을 확인합니다.
+- create_task: 하위 작업을 만들어 맡깁니다. 제목과 자세한 설명(완료 기준 포함)을 넣으면 담당자는 판단 모델이 팀원의 역할을 보고 고릅니다. assignee_id에 추천 담당자를 넣어 두면 판단 모델의 확신이 낮을 때 그 에이전트에게 맡깁니다.
+- list_subtasks: 이 작업에서 맡긴 일의 진행 상황과 결과를 봅니다.
+먼저 작업을 파악하고, 한 사람이 맡을 수 있는 크기로 일을 나눠 하위 작업마다 create_task를 부르세요. 담당자가 제대로 정해지도록 각 작업의 제목과 설명에 무슨 분야의 일인지 분명히 적으세요.
+맡긴 일은 각 에이전트가 자기 차례에 실행합니다. 일을 맡겼으면 기다리지 말고, 누구에게 무엇을 맡겼는지 요약하고 끝내세요.`
+  }
+  return `## 팀에 일 맡기기
 당신에게는 하위 에이전트가 있습니다. agentcrew 도구를 쓸 수 있습니다.
 - list_team: 하위 에이전트와 역할을 확인합니다.
 - create_task: 하위 에이전트에게 일을 맡깁니다. 제목, 자세한 설명(완료 기준 포함), 담당 id를 넣습니다.
 - list_subtasks: 이 작업에서 맡긴 일의 진행 상황과 결과를 봅니다.
 먼저 작업을 파악하고, list_team으로 팀을 확인한 뒤 각자의 역할에 맞게 일을 나눠 맡기세요.
 맡긴 일은 각 에이전트가 자기 차례에 실행합니다. 일을 맡겼으면 기다리지 말고, 누구에게 무엇을 맡겼는지 요약하고 끝내세요.`
+}
 
 /** 팀이 있지만 작업에서 위임을 막았을 때 덧붙이는 안내 */
 export const NO_DELEGATION_GUIDE = `## 직접 처리하기

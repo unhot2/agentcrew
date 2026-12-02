@@ -143,6 +143,7 @@ export const api = {
   decide: (id: string, decision: 'approved' | 'rejected', comment = '') =>
     request<{ approval: Approval; error: string | null }>('POST', `/api/approvals/${id}/decide`, { decision, comment }),
   testConnector: (id: string) => request<{ message: string }>('POST', `/api/connectors/${id}/test`, {}),
+  testRouting: (draft: { apiKey: string; model: string }) => request<{ message: string }>('POST', '/api/routing/test', draft),
   artifactContent: (id: string) =>
     request<{ exists: boolean; size: number; content: string; truncated: boolean }>('GET', `/api/artifacts/${id}/content`),
 }

@@ -19,7 +19,7 @@ import { adapterLabel, TOGGLEABLE_ADAPTERS } from '../src/adapters.ts'
 import { setTaskPrefix, taskKey, taskPrompt } from '../src/taskStore.ts'
 import {
   APPROVAL_GUIDE,
-  DELEGATION_GUIDE,
+  delegationGuide,
   NO_DELEGATION_GUIDE,
   hasTeam,
   issueGrant,
@@ -29,6 +29,7 @@ import {
 import { startRun, validate } from './runner.ts'
 import { isEmpty, log, persist, state, type State } from './db.ts'
 import { connectorEnv, notify, testConnector } from './notify.ts'
+import { testRouting } from './routing.ts'
 import { nextRunAt } from './schedule.ts'
 
 setTaskPrefix(state.settings.taskPrefix)
@@ -85,7 +86,14 @@ export function publicState() {
   return {
     ...state,
     connectors: state.connectors.map((c) => ({ ...c, secret: '', hasSecret: !!c.secret })),
+    settings: publicSettings(),
   }
+}
+
+/** 화면으로 보내는 설정. 판단 모델 API 키는 가리고 있는지만 알린다 (환경 변수 키도 포함) */
+function publicSettings(): Settings {
+  const r = state.settings.routing
+  return { ...state.settings, routing: { ...r, apiKey: '', hasApiKey: !!r.apiKey || !!process.env.AI_GATEWAY_API_KEY } }
 }
 
 /** 처음 한 번, 브라우저에 있던 데이터를 서버로 옮긴다. 서버에 이미 데이터가 있으면 거절한다 */
@@ -329,18 +337,44 @@ export function putSettings(body: Partial<Settings>) {
   if (Array.isArray(body.enabledAdapters)) {
     state.settings.enabledAdapters = TOGGLEABLE_ADAPTERS.filter((t) => body.enabledAdapters!.includes(t))
   }
+  const beforeRouting = state.settings.routing.enabled
+  if (body.routing && typeof body.routing === 'object') {
+    const r = body.routing
+    const routing = state.settings.routing
+    if (typeof r.enabled === 'boolean') routing.enabled = r.enabled
+    if (typeof r.model === 'string' && r.model.trim()) routing.model = r.model.trim()
+    if (typeof r.minConfidence === 'number' && Number.isFinite(r.minConfidence)) {
+      routing.minConfidence = Math.min(1, Math.max(0, r.minConfidence))
+    }
+    // 빈 값이면 저장된 키를 그대로 둔다 (화면에는 키를 보내지 않으므로)
+    if (typeof r.apiKey === 'string' && r.apiKey.trim()) routing.apiKey = r.apiKey.trim()
+  }
   setTaskPrefix(state.settings.taskPrefix)
   const turnedOn = state.settings.enabledAdapters.filter((t) => !beforeAdapters.includes(t))
   const turnedOff = beforeAdapters.filter((t) => !state.settings.enabledAdapters.includes(t))
+  if (beforeRouting !== state.settings.routing.enabled) {
+    const { enabled, model } = state.settings.routing
+    log('system', enabled ? `판단 모델(${model})로 하위 작업 담당자 고르기를 켰습니다.` : '판단 모델로 하위 작업 담당자 고르기를 껐습니다.')
+  }
   if (turnedOn.length || turnedOff.length) {
     for (const t of turnedOn) log('system', `${adapterLabel(t)} 어댑터를 켰습니다.`)
     for (const t of turnedOff) log('system', `${adapterLabel(t)} 어댑터를 껐습니다.`)
   } else if (before !== state.settings.automationEnabled) {
     log('system', state.settings.automationEnabled ? '자동 실행을 켰습니다.' : '자동 실행을 모두 멈췄습니다.')
-  } else {
+  } else if (beforeRouting === state.settings.routing.enabled) {
     log('system', '설정을 저장했습니다.')
   }
-  return state.settings
+  return publicSettings()
+}
+
+/** 설정 화면의 판단 모델 연결 확인. 아직 저장하지 않은 키와 모델로도 확인할 수 있다 */
+export async function checkRouting(body: { apiKey?: unknown; model?: unknown }) {
+  try {
+    const draft = { apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined, model: typeof body.model === 'string' ? body.model : undefined }
+    return { message: await testRouting(draft) }
+  } catch (err) {
+    throw new ApiError(400, `판단 모델 확인 실패: ${(err as Error).message}`)
+  }
 }
 
 // ---------- 결과물 ----------
@@ -383,7 +417,7 @@ function systemPromptFor(agent: Agent, delegation: 'allowed' | 'forbidden' | nul
     const skill = state.skills.find((s) => s.id === id)
     if (skill?.content.trim()) parts.push(`## 스킬: ${skill.name}\n${skill.content.trim()}`)
   }
-  if (delegation === 'allowed') parts.push(DELEGATION_GUIDE)
+  if (delegation === 'allowed') parts.push(delegationGuide())
   if (delegation === 'forbidden') parts.push(NO_DELEGATION_GUIDE)
   if (canRequestApproval) parts.push(APPROVAL_GUIDE)
   return parts.filter(Boolean).join('\n\n')

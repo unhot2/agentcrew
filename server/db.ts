@@ -37,6 +37,12 @@ export const DEFAULT_SETTINGS: Settings = {
   taskPrefix: 'AC',
   automationEnabled: true,
   enabledAdapters: [],
+  routing: {
+    enabled: false,
+    model: 'convaiinnovations/laya-free',
+    minConfidence: 0.5,
+    apiKey: '',
+  },
 }
 
 const TOGGLEABLE = ['hermes', 'lmstudio', 'ollama']
@@ -58,7 +64,12 @@ function load(): State {
     artifacts: raw.artifacts ?? [],
     skills: raw.skills ?? [],
     connectors: raw.connectors ?? [],
-    settings: { ...DEFAULT_SETTINGS, ...raw.settings, enabledAdapters },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...raw.settings,
+      enabledAdapters,
+      routing: { ...DEFAULT_SETTINGS.routing, ...raw.settings?.routing },
+    },
   }
 }
 

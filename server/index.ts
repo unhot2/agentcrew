@@ -4,6 +4,7 @@ import {
   ApiError,
   artifactContent,
   checkConnector,
+  checkRouting,
   decideApproval,
   deleteAgent,
   deleteConnector,
@@ -137,6 +138,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL) {
   }
 
   if (method === 'PUT' && path === '/api/settings') return sendJson(res, 200, putSettings(await readJson(req)))
+  if (method === 'POST' && path === '/api/routing/test') return sendJson(res, 200, await checkRouting(await readJson(req)))
 
   const entity = path.match(/^\/api\/(\w+)\/([\w-]+)$/)
   if (entity && ENTITIES[entity[1]]) {
