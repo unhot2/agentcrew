@@ -1,7 +1,7 @@
 import type { ClaudeCheck } from '../components/AdapterSettings'
 import { AgentForm } from '../components/AgentForm'
 import { AgentList } from '../components/AgentList'
-import type { Skill } from '../types'
+import type { AdapterType, Skill } from '../types'
 import type { useAgents } from '../useAgents'
 
 type Props = {
@@ -9,9 +9,11 @@ type Props = {
   skills: Skill[]
   claudeCheck: ClaudeCheck
   onRecheckClaude: () => void
+  enabledAdapters: AdapterType[]
+  onToggleAdapter: (type: AdapterType, on: boolean) => void
 }
 
-export function AgentsPage({ state, skills, claudeCheck, onRecheckClaude }: Props) {
+export function AgentsPage({ state, skills, claudeCheck, onRecheckClaude, enabledAdapters, onToggleAdapter }: Props) {
   const { agents, listAgents, selectedId, draft, setDraft, dirty, select, add, save, cancel, remove } = state
 
   return (
@@ -29,6 +31,8 @@ export function AgentsPage({ state, skills, claudeCheck, onRecheckClaude }: Prop
           onDelete={remove}
           claudeCheck={claudeCheck}
           onRecheckClaude={onRecheckClaude}
+          enabledAdapters={enabledAdapters}
+          onToggleAdapter={onToggleAdapter}
         />
       ) : (
         <section className="detail empty-state">

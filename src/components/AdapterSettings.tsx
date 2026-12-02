@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { IconBox, IconCode, IconDeviceDesktop, IconFeather, IconRefresh, IconSparkles } from '@tabler/icons-react'
-import { ADAPTERS, CLAUDE_MODELS, defaultAdapterConfig } from '../adapters'
+import { ADAPTERS, CLAUDE_MODELS, defaultAdapterConfig, isAdapterEnabled, TOGGLEABLE_ADAPTERS } from '../adapters'
 import type { AdapterStatus } from '../runTypes'
 import type { AdapterConfig, AdapterType } from '../types'
 
@@ -22,6 +22,8 @@ type Props = {
 type SettingsProps = Props & {
   claudeCheck: ClaudeCheck
   onRecheckClaude: () => void
+  enabledAdapters: AdapterType[]
+  onToggleAdapter: (type: AdapterType, on: boolean) => void
 }
 
 /** Codex와 로컬 모델 서버의 연결 상태. 로컬 모델은 주소가 바뀌면 잠시 뒤 다시 확인한다 */
@@ -60,7 +62,7 @@ function useAdapterStatus(value: AdapterConfig) {
   return { check, recheck: () => setNonce((n) => n + 1) }
 }
 
-export function AdapterSettings({ value, onChange, claudeCheck, onRecheckClaude }: SettingsProps) {
+export function AdapterSettings({ value, onChange, claudeCheck, onRecheckClaude, enabledAdapters, onToggleAdapter }: SettingsProps) {
   const other = useAdapterStatus(value)
   const check = value.type === 'claude-code' ? claudeCheck : other.check
   const recheck = value.type === 'claude-code' ? onRecheckClaude : other.recheck
@@ -72,19 +74,35 @@ export function AdapterSettings({ value, onChange, claudeCheck, onRecheckClaude 
         {ADAPTERS.map((a) => {
           const Icon = ICONS[a.type]
           const selected = a.type === value.type
+          const toggleable = TOGGLEABLE_ADAPTERS.includes(a.type)
+          const on = isAdapterEnabled(a.type, enabledAdapters)
+          // 꺼도 이미 쓰고 있는 어댑터는 선택이 풀리지 않게 두고, 새로 고르는 것만 막는다
           return (
-            <button
-              key={a.type}
-              role="radio"
-              aria-checked={selected}
-              className={`adapter-card${selected ? ' selected' : ''}`}
-              onClick={() => !selected && onChange(defaultAdapterConfig(a.type))}
-            >
-              <span className="adapter-card-title">
-                <Icon size={16} aria-hidden /> {a.label}
-              </span>
-              <span className="adapter-card-sub">{a.description}</span>
-            </button>
+            <div key={a.type} className={`adapter-card-wrap${on ? '' : ' off'}`}>
+              <button
+                role="radio"
+                aria-checked={selected}
+                disabled={!on && !selected}
+                title={on ? undefined : '오른쪽 위 스위치를 켜야 고를 수 있습니다.'}
+                className={`adapter-card${selected ? ' selected' : ''}`}
+                onClick={() => !selected && onChange(defaultAdapterConfig(a.type))}
+              >
+                <span className="adapter-card-title">
+                  <Icon size={16} aria-hidden /> {a.label}
+                </span>
+                <span className="adapter-card-sub">{selected && !on ? '꺼져 있음 · 사용 중' : a.description}</span>
+              </button>
+              {toggleable && (
+                <button
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={`${a.label} ${on ? '끄기' : '켜기'}`}
+                  title={on ? `${a.label} 끄기` : `${a.label} 켜기`}
+                  className="adapter-switch"
+                  onClick={() => onToggleAdapter(a.type, !on)}
+                />
+              )}
+            </div>
           )
         })}
       </div>

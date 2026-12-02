@@ -36,10 +36,17 @@ export const DEFAULT_SETTINGS: Settings = {
   workspaceBase: 'C:\\Users\\unhot\\Desktop\\workspace',
   taskPrefix: 'AC',
   automationEnabled: true,
+  enabledAdapters: [],
 }
+
+const TOGGLEABLE = ['hermes', 'lmstudio', 'ollama']
 
 function load(): State {
   const raw = existsSync(DATA_FILE) ? (JSON.parse(readFileSync(DATA_FILE, 'utf8')) as Partial<State>) : {}
+  // 켜짐 설정이 생기기 전 데이터라면, 이미 에이전트가 쓰고 있는 어댑터는 켜 둔 것으로 본다
+  const enabledAdapters =
+    raw.settings?.enabledAdapters ??
+    TOGGLEABLE.filter((t) => (raw.agents ?? []).some((a) => a.adapter.type === t)) as Settings['enabledAdapters']
   return {
     agents: raw.agents ?? [],
     tasks: raw.tasks ?? [],
@@ -51,7 +58,7 @@ function load(): State {
     artifacts: raw.artifacts ?? [],
     skills: raw.skills ?? [],
     connectors: raw.connectors ?? [],
-    settings: { ...DEFAULT_SETTINGS, ...raw.settings },
+    settings: { ...DEFAULT_SETTINGS, ...raw.settings, enabledAdapters },
   }
 }
 

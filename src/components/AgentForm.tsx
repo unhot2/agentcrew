@@ -10,7 +10,7 @@ import {
 } from '@tabler/icons-react'
 import { isLocalAdapter } from '../adapters'
 import { descendantIds, isAbsolutePath } from '../store'
-import type { Agent, Skill } from '../types'
+import type { AdapterType, Agent, Skill } from '../types'
 import { AdapterSettings, Field, type ClaudeCheck } from './AdapterSettings'
 import { STATUS_LABEL } from './AgentList'
 
@@ -25,9 +25,24 @@ type Props = {
   onDelete: () => void
   claudeCheck: ClaudeCheck
   onRecheckClaude: () => void
+  enabledAdapters: AdapterType[]
+  onToggleAdapter: (type: AdapterType, on: boolean) => void
 }
 
-export function AgentForm({ agents, skills, draft, dirty, onChange, onSave, onCancel, onDelete, claudeCheck, onRecheckClaude }: Props) {
+export function AgentForm({
+  agents,
+  skills,
+  draft,
+  dirty,
+  onChange,
+  onSave,
+  onCancel,
+  onDelete,
+  claudeCheck,
+  onRecheckClaude,
+  enabledAdapters,
+  onToggleAdapter,
+}: Props) {
   const set = <K extends keyof Agent>(key: K, value: Agent[K]) => onChange({ ...draft, [key]: value })
   const blocked = descendantIds(agents, draft.id)
   const managerOptions = agents.filter((a) => !blocked.has(a.id))
@@ -117,6 +132,8 @@ export function AgentForm({ agents, skills, draft, dirty, onChange, onSave, onCa
           onChange={(adapter) => set('adapter', adapter)}
           claudeCheck={claudeCheck}
           onRecheckClaude={onRecheckClaude}
+          enabledAdapters={enabledAdapters}
+          onToggleAdapter={onToggleAdapter}
         />
       </div>
 

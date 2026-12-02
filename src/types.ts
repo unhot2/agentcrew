@@ -209,4 +209,6 @@ export type Settings = {
   taskPrefix: string
   /** 하트비트와 반복 업무를 한 번에 멈추는 스위치 */
   automationEnabled: boolean
+  /** 켜 둔 선택형 어댑터(Hermes, LM Studio, Ollama). 켜야 에이전트 화면에서 고를 수 있다 */
+  enabledAdapters: AdapterType[]
 }

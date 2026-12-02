@@ -23,7 +23,7 @@ import { TasksPage } from './pages/TasksPage'
 import { createProject } from './projectStore'
 import type { ClaudeCodeStatus } from './runTypes'
 import { createTask, setTaskPrefix } from './taskStore'
-import type { ConnectorType, Task, TaskStatus } from './types'
+import type { AdapterType, ConnectorType, Task, TaskStatus } from './types'
 import { useAgents } from './useAgents'
 import { useCollection } from './useCollection'
 import { useServerState } from './useServerState'
@@ -111,6 +111,19 @@ function Workspace({ initial }: { initial: ServerState }) {
   }
 
   useEffect(checkClaude, [])
+
+  /** 어댑터 켜짐 스위치는 누르는 즉시 저장한다. 실패하면 원래대로 돌린다 */
+  const toggleAdapter = (type: AdapterType, on: boolean) => {
+    const before = data.settings
+    const current = before.enabledAdapters ?? []
+    const enabledAdapters = on ? [...current.filter((t) => t !== type), type] : current.filter((t) => t !== type)
+    const next = { ...before, enabledAdapters }
+    setData((d) => ({ ...d, settings: next }))
+    api
+      .saveSettings(next)
+      .then((saved) => setData((d) => ({ ...d, settings: saved })))
+      .catch(() => setData((d) => ({ ...d, settings: before })))
+  }
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash())
@@ -302,7 +315,15 @@ function Workspace({ initial }: { initial: ServerState }) {
     ),
     artifacts: () => <ArtifactsPage data={data} onOpenTask={open('tasks')} />,
     agents: () => (
-      <AgentsPage state={agentState} skills={data.skills} claudeCheck={claudeCheck} onRecheckClaude={checkClaude} />
+      <AgentsPage
+        state={agentState}
+        skills={data.skills}
+        claudeCheck={claudeCheck}
+        onRecheckClaude={checkClaude}
+        // 이 설정이 생기기 전 서버가 보낸 데이터에는 값이 없다
+        enabledAdapters={data.settings.enabledAdapters ?? []}
+        onToggleAdapter={toggleAdapter}
+      />
     ),
     org: () => <OrgChartPage agents={data.agents} tasks={data.tasks} onOpenAgent={openAgent} />,
     skills: () => (

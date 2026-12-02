@@ -15,6 +15,13 @@ export const ADAPTERS: AdapterMeta[] = [
   { type: 'ollama', label: 'Ollama', description: '로컬 모델 런타임', local: true },
 ]
 
+/** 설정에서 켜야 고를 수 있는 어댑터. Claude Code와 Codex는 항상 고를 수 있다 */
+export const TOGGLEABLE_ADAPTERS: AdapterType[] = ['hermes', 'lmstudio', 'ollama']
+
+export function isAdapterEnabled(type: AdapterType, enabled: AdapterType[]) {
+  return !TOGGLEABLE_ADAPTERS.includes(type) || enabled.includes(type)
+}
+
 export const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']
 
 export function defaultAdapterConfig(type: AdapterType): AdapterConfig {

@@ -15,6 +15,7 @@ import type {
   RunSource,
 } from '../src/types.ts'
 import type { RunEvent } from '../src/runTypes.ts'
+import { adapterLabel, TOGGLEABLE_ADAPTERS } from '../src/adapters.ts'
 import { setTaskPrefix, taskKey, taskPrompt } from '../src/taskStore.ts'
 import {
   APPROVAL_GUIDE,
@@ -324,8 +325,17 @@ export function putSettings(body: Partial<Settings>) {
   if (typeof body.workspaceBase === 'string') state.settings.workspaceBase = body.workspaceBase.trim()
   if (typeof body.taskPrefix === 'string') state.settings.taskPrefix = body.taskPrefix.trim().toUpperCase() || 'AC'
   if (typeof body.automationEnabled === 'boolean') state.settings.automationEnabled = body.automationEnabled
+  const beforeAdapters = state.settings.enabledAdapters
+  if (Array.isArray(body.enabledAdapters)) {
+    state.settings.enabledAdapters = TOGGLEABLE_ADAPTERS.filter((t) => body.enabledAdapters!.includes(t))
+  }
   setTaskPrefix(state.settings.taskPrefix)
-  if (before !== state.settings.automationEnabled) {
+  const turnedOn = state.settings.enabledAdapters.filter((t) => !beforeAdapters.includes(t))
+  const turnedOff = beforeAdapters.filter((t) => !state.settings.enabledAdapters.includes(t))
+  if (turnedOn.length || turnedOff.length) {
+    for (const t of turnedOn) log('system', `${adapterLabel(t)} 어댑터를 켰습니다.`)
+    for (const t of turnedOff) log('system', `${adapterLabel(t)} 어댑터를 껐습니다.`)
+  } else if (before !== state.settings.automationEnabled) {
     log('system', state.settings.automationEnabled ? '자동 실행을 켰습니다.' : '자동 실행을 모두 멈췄습니다.')
   } else {
     log('system', '설정을 저장했습니다.')
