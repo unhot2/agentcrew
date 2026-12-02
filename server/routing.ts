@@ -27,7 +27,7 @@ export function routingActive() {
   return r.enabled && !!r.model.trim() && !!apiKey()
 }
 
-/** 판단 모델 이름 (기록용). convaiinnovations/laya-free → laya-free */
+/** 판단 모델 이름 (기록용). typesafe-ai/jev → jev */
 export function routingModelName() {
   return state.settings.routing.model.split('/').pop() || state.settings.routing.model
 }

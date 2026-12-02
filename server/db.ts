@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enabledAdapters: [],
   routing: {
     enabled: false,
-    model: 'convaiinnovations/laya-free',
+    model: 'typesafe-ai/jev',
     minConfidence: 0.5,
     apiKey: '',
   },

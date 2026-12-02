@@ -107,7 +107,7 @@ export function SettingsPage({ data, onSaved }: Props) {
           <span>판단 모델로 담당자 고르기</span>
         </label>
         <div className="grid-2">
-          <Field label="판단 모델" hint={modelError ? '모델 id를 입력하세요.' : '예: convaiinnovations/laya-free, convaiinnovations/laya, typesafe-ai/jev'}>
+          <Field label="판단 모델" hint={modelError ? '모델 id를 입력하세요.' : '예: typesafe-ai/jev, convaiinnovations/laya'}>
             <input
               className="mono"
               value={routing.model}
