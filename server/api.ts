@@ -20,6 +20,7 @@ import { setTaskPrefix, taskKey, taskPrompt } from '../src/taskStore.ts'
 import {
   APPROVAL_GUIDE,
   delegationGuide,
+  descendantsOf,
   NO_DELEGATION_GUIDE,
   hasTeam,
   issueGrant,
@@ -27,7 +28,16 @@ import {
   revokeGrant,
 } from './delegation.ts'
 import { startRun, validate } from './runner.ts'
-import { isEmpty, log, persist, state, type State } from './db.ts'
+import {
+  isEmpty,
+  log,
+  MAX_ARTIFACTS,
+  MAX_RUNS_PER_TASK,
+  persist,
+  state,
+  trimApprovals,
+  type State,
+} from './db.ts'
 import { connectorEnv, notify, testConnector } from './notify.ts'
 import { testRouting } from './routing.ts'
 import { nextRunAt } from './schedule.ts'
@@ -83,8 +93,9 @@ const agentName = (id: string | null | undefined) => state.agents.find((a) => a.
 
 /** 화면으로 보내는 데이터. 연결의 토큰과 주소는 가린다 */
 export function publicState() {
+  const { budgetMonth: _bm, ...rest } = state
   return {
-    ...state,
+    ...rest,
     connectors: state.connectors.map((c) => ({ ...c, secret: '', hasSecret: !!c.secret })),
     settings: publicSettings(),
   }
@@ -123,11 +134,19 @@ export function putAgent(id: string, body: Agent) {
     throw new ApiError(400, '이름과 작업 디렉터리가 필요합니다.')
   }
   const fields = pick(body, AGENT_FIELDS)
+  if (fields.reportsTo) {
+    if (fields.reportsTo === id || descendantsOf(id).some((d) => d.id === fields.reportsTo)) {
+      throw new ApiError(400, '자기 자신이나 하위 에이전트에게 보고하도록 설정할 수 없습니다.')
+    }
+  }
   const wanted = body.status === 'paused' ? 'paused' : 'idle'
   if (existing) {
     const wasPaused = existing.status === 'paused'
     Object.assign(existing, fields)
-    if (existing.status !== 'running') existing.status = wanted
+    if (existing.status !== 'running') {
+      const over = existing.monthlyBudget > 0 && existing.spentThisMonth >= existing.monthlyBudget
+      existing.status = wanted === 'paused' ? 'paused' : over ? 'over-budget' : 'idle'
+    }
     if (wasPaused !== (existing.status === 'paused')) {
       log('agent', `${existing.name} 에이전트를 ${existing.status === 'paused' ? '일시 정지했습니다' : '다시 켰습니다'}.`, { agentId: id })
     } else {
@@ -141,7 +160,7 @@ export function putAgent(id: string, body: Agent) {
   return state.agents.find((a) => a.id === id)!
 }
 
-/** 하위 에이전트는 지운 에이전트의 상위로 올리고, 프로젝트 리드와 반복 업무 담당에서도 뺀다 */
+/** 하위 에이전트는 지운 에이전트의 상위로 올리고, 프로젝트 리드·반복 업무·작업·대기 승인에서도 뺀다 */
 export function deleteAgent(id: string) {
   const agent = state.agents.find((a) => a.id === id)
   if (!agent) throw new ApiError(404, '에이전트를 찾을 수 없습니다.')
@@ -151,6 +170,8 @@ export function deleteAgent(id: string) {
     .map((a) => (a.reportsTo === id ? { ...a, reportsTo: agent.reportsTo } : a))
   for (const p of state.projects) if (p.leadAgentId === id) p.leadAgentId = null
   for (const r of state.routines) if (r.assigneeId === id) r.assigneeId = null
+  for (const t of state.tasks) if (t.assigneeId === id) t.assigneeId = null
+  state.approvals = state.approvals.filter((a) => !(a.agentId === id && a.status === 'pending'))
   log('agent', `${agent.name} 에이전트를 삭제했습니다.`)
 }
 
@@ -466,14 +487,25 @@ export function runTask(taskId: string, source: RunSource = 'manual', followUp?:
   const parent = state.tasks.find((t) => t.id === task.parentTaskId)
   const delegator = state.agents.find((a) => a.id === parent?.assigneeId)?.name
   const basePrompt = taskPrompt({ ...task, title }, { project, goal, parent, delegator })
-  const resumeSessionId = followUp && agent.adapter.type === 'claude-code' ? lastSessionId(task, agent.id) : undefined
+  const resumeSessionId =
+    followUp && agent.adapter.type === 'claude-code' && agent.adapter.resumeOnFollowUp
+      ? lastSessionId(task, agent.id)
+      : undefined
   const resumeBaseCostUsd = resumeSessionId ? sessionCostSoFar(task, resumeSessionId) : undefined
   const previous = followUp && !resumeSessionId ? lastResult(task, 3000) : ''
+  const files = followUp && !resumeSessionId ? taskArtifactPaths(task.id) : []
   const prompt = !followUp
     ? basePrompt
     : resumeSessionId
       ? followUp
-      : [basePrompt, previous && `## 이전 실행 결과\n${previous}`, followUp].filter(Boolean).join('\n\n')
+      : [
+          basePrompt,
+          previous && `## 이전 실행 결과\n${previous}`,
+          files.length > 0 && `## 이미 수정/생성한 파일\n${files.map((p) => `- ${p}`).join('\n')}`,
+          followUp,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
   const error = validate(runner, prompt)
   if (error) throw new ApiError(400, error)
   if (task.title !== title) task.title = title
@@ -497,6 +529,7 @@ export function runTask(taskId: string, source: RunSource = 'manual', followUp?:
       const already = state.artifacts.some((a) => a.runId === taskRun.id && a.path === path)
       if (!already) {
         state.artifacts.unshift({ id: randomUUID(), path, action: e.name, taskId, runId: taskRun.id, agentId: agent.id, at: now() })
+        if (state.artifacts.length > MAX_ARTIFACTS) state.artifacts.length = MAX_ARTIFACTS
       }
     }
     if (e.kind === 'result') {
@@ -508,6 +541,9 @@ export function runTask(taskId: string, source: RunSource = 'manual', followUp?:
       if (agentTools) revokeGrant(agentTools.token)
       taskRun.status = e.status
       const current = state.tasks.find((t) => t.id === taskId)
+      if (current && current.runs.length > MAX_RUNS_PER_TASK) {
+        current.runs.splice(0, current.runs.length - MAX_RUNS_PER_TASK)
+      }
       // 하위 작업에 맡겨 둔 일이 남아 있으면 진행 중으로 두고, 끝나면 이어서 실행한다
       let resumeNow = false
       if (current && e.status === 'completed' && current.status === 'in_progress') {
@@ -523,22 +559,28 @@ export function runTask(taskId: string, source: RunSource = 'manual', followUp?:
           current.updatedAt = now()
         }
       }
-      if (owner && owner.status === 'running') owner.status = 'idle'
+      if (owner && owner.status !== 'paused') {
+        const over = owner.monthlyBudget > 0 && owner.spentThisMonth >= owner.monthlyBudget
+        owner.status = over ? 'over-budget' : 'idle'
+      }
       const result = { completed: '완료', failed: '실패', stopped: '중지', running: '실행 중' }[e.status]
       log('run', `${agent.name}의 ${key} 실행이 ${result}됐습니다. ($${taskRun.costUsd.toFixed(2)})`, {
         taskId,
         agentId: agent.id,
       })
       notify(`run.${e.status}`, `${agent.name}: ${key} ${task.title} 실행 ${result}`, { taskId, agentId: agent.id })
-      // 실행 기록이 다 정리된 뒤에 다음 실행을 시작한다
-      if (current && e.status === 'completed') {
+      // 실행 기록이 다 정리된 뒤에 다음 실행을 시작한다 (하위 작업이 실패/중지돼도 상위 작업에 알린다)
+      if (current && (e.status === 'completed' || (current.parentTaskId && (e.status === 'failed' || e.status === 'stopped')))) {
         setTimeout(() => {
           if (resumeNow) continueAfterSubtasks(current)
           continueParentOf(current)
         })
       }
     }
-    persist()
+    // 중간 텍스트·stderr 청크는 실행별 SSE(/api/runs/:id/events)로 바로 전달되므로 주요 이벤트만 디스크에 저장한다
+    if (e.kind === 'init' || e.kind === 'tool' || e.kind === 'error' || e.kind === 'result' || e.kind === 'exit') {
+      persist()
+    }
   }
 
   // 도구를 붙일 수 있으면 승인 요청 도구를 주고, 팀이 있고 작업에서 위임을 막지 않았으면 위임 도구도 준다.
@@ -578,10 +620,15 @@ function subtasksOf(task: Task) {
  * 하위 작업이 끝났는지. 실행을 마쳐 검토 대기로 올라온 것도 끝난 것으로 본다 (검증은 상위 담당자가 한다).
  * 사람의 승인을 기다리는 작업은 승인 뒤에 이어서 진행하므로 아직 끝나지 않은 것으로 본다
  */
-function subtaskFinished(task: Task) {
-  const settled = task.status === 'done' || task.status === 'cancelled' || task.status === 'in_review'
+export function subtaskFinished(task: Task) {
+  const running = task.runs.some((r) => r.status === 'running')
   const awaitingApproval = state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')
-  return settled && !awaitingApproval && !task.runs.some((r) => r.status === 'running')
+  if (running || awaitingApproval) return false
+  const settled = task.status === 'done' || task.status === 'cancelled' || task.status === 'in_review'
+  if (settled) return true
+  const last = task.runs[task.runs.length - 1]
+  // 실패나 중지로 멈춘 하위 작업도 상위 작업이 영구 대기하지 않도록 종료된 것으로 본다
+  return task.status === 'in_progress' && (last?.status === 'failed' || last?.status === 'stopped')
 }
 
 /** 하위 작업을 맡겨 두고 결과를 기다리는 작업인지 */
@@ -592,13 +639,36 @@ function waitingForSubtasks(task: Task) {
   return children.length > 0 && children.every(subtaskFinished)
 }
 
+function taskArtifactPaths(taskId: string, max = 20) {
+  const seen = new Set<string>()
+  for (const a of state.artifacts) {
+    if (a.taskId !== taskId) continue
+    seen.add(a.path)
+    if (seen.size >= max) break
+  }
+  return [...seen]
+}
+
 /** 하위 작업 결과를 상위 담당자에게 넘기는 글 */
 function subtasksFollowUp(task: Task) {
   const lines = subtasksOf(task).map((c) => {
     const who = state.agents.find((a) => a.id === c.assigneeId)?.name ?? '담당 없음'
+    const last = c.runs[c.runs.length - 1]
+    const halted = c.status === 'in_progress' && (last?.status === 'failed' || last?.status === 'stopped')
+    const statusLabel = halted ? (last.status === 'failed' ? '실행 실패' : '중지됨') : c.status
+    const errEvent = halted
+      ? [...(last?.events ?? [])].reverse().find((e) => e.kind === 'error' || (e.kind === 'result' && e.isError))
+      : undefined
+    const errText = errEvent && 'text' in errEvent ? errEvent.text : ''
     const result = lastResult(c, 1500)
-    const body = result ? `- 결과:\n${result}` : '- 결과: (남긴 요약 없음)'
-    return `### [${taskKey(c)}] ${c.title}\n- 담당: ${who} · 상태: ${c.status}\n${body}`
+    const files = taskArtifactPaths(c.id, 10)
+    const fileText = files.length ? `\n- 결과 파일: ${files.join(', ')}` : ''
+    const body = errText
+      ? `- 오류:\n${errText}${result ? `\n- 마지막 출력:\n${result}` : ''}`
+      : result
+        ? `- 결과:\n${result}`
+        : '- 결과: (남긴 요약 없음)'
+    return `### [${taskKey(c)}] ${c.title}\n- 담당: ${who} · 상태: ${statusLabel}${fileText}\n${body}`
   })
   return [
     '## 하위 작업 결과',
@@ -718,6 +788,7 @@ export function decideApproval(id: string, decision: 'approved' | 'rejected', co
     taskId: approval.taskId,
     agentId: approval.agentId,
   })
+  trimApprovals()
   persist()
   const followUp = approval.source === 'agent' ? approvalFollowUp(approval) : undefined
   if (followUp === null || (decision === 'rejected' && approval.source !== 'agent')) return { approval, error: null }

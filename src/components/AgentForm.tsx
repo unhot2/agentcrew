@@ -73,7 +73,13 @@ export function AgentForm({
           >
             {paused ? <IconPlayerPlay size={16} /> : <IconPlayerPause size={16} />}
           </button>
-          <button className="icon-button danger" aria-label="삭제" title="삭제" onClick={onDelete}>
+          <button
+            className="icon-button danger"
+            aria-label="삭제"
+            title={draft.status === 'running' ? '실행 중에는 삭제할 수 없습니다' : '삭제'}
+            disabled={draft.status === 'running'}
+            onClick={onDelete}
+          >
             <IconTrash size={16} />
           </button>
         </div>
@@ -127,6 +133,11 @@ export function AgentForm({
         <h2>
           <IconPlug size={16} aria-hidden /> 어댑터
         </h2>
+        {draft.adapter.type === 'hermes' && agents.some((a) => a.reportsTo === draft.id) && (
+          <div className="notice slim">
+            Hermes 어댑터는 위임/승인 도구(MCP)를 지원하지 않아 하위 에이전트에게 작업을 직접 위임할 수 없습니다.
+          </div>
+        )}
         <AdapterSettings
           value={draft.adapter}
           onChange={(adapter) => set('adapter', adapter)}

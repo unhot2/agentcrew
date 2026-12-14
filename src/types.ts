@@ -6,13 +6,24 @@ export type ClaudeCodeConfig = {
   type: 'claude-code'
   model: string
   permissionMode: 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions'
+  /** 추론 강도. 비우면 CLI 기본값 */
+  effort?: '' | 'low' | 'medium' | 'high'
+  /** 1회 실행 최대 비용 (USD). 0이면 제한 없음(월 예산만 적용) */
+  runBudgetUsd?: number
+  /** 1회 실행 최대 도구 호출 수. 0이면 제한 없음 */
+  maxToolCalls?: number
+  /** Claude Code 내장 서브에이전트/예약 도구(Agent, ScheduleWakeup) 차단 여부 (기본 켜짐) */
+  disableSubagents?: boolean
+  /** 승인·하위 작업 후속 실행 시 이전 대화를 --resume로 이어갈지 여부 (기본 꺼짐: 요약만 넘겨 새 세션) */
+  resumeOnFollowUp?: boolean
 }
 
 export type CodexConfig = {
   type: 'codex'
   model: string
   sandbox: 'read-only' | 'workspace-write' | 'danger-full-access'
-  approval: 'untrusted' | 'on-request' | 'never'
+  /** @deprecated codex exec 비대화형 실행에서는 사용하지 않음 */
+  approval?: 'untrusted' | 'on-request' | 'never'
 }
 
 export type HermesConfig = {

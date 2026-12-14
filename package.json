@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "node server/index.ts",
-    "build": "tsc -b && vite build"
+    "start": "node server/index.ts --prod",
+    "build": "tsc -b && vite build",
+    "test": "node --test server/*.test.ts"
   },
   "dependencies": {
     "@tabler/icons-react": "^3.49.0",

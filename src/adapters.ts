@@ -27,9 +27,18 @@ export const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-ha
 export function defaultAdapterConfig(type: AdapterType): AdapterConfig {
   switch (type) {
     case 'claude-code':
-      return { type, model: '', permissionMode: 'acceptEdits' }
+      return {
+        type,
+        model: '',
+        permissionMode: 'acceptEdits',
+        effort: 'medium',
+        runBudgetUsd: 1,
+        maxToolCalls: 40,
+        disableSubagents: true,
+        resumeOnFollowUp: false,
+      }
     case 'codex':
-      return { type, model: '', sandbox: 'workspace-write', approval: 'on-request' }
+      return { type, model: '', sandbox: 'workspace-write' }
     case 'hermes':
       return { type, model: '', provider: '', yolo: true, maxTurns: 30 }
     case 'lmstudio':

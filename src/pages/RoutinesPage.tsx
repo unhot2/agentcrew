@@ -102,7 +102,11 @@ export function RoutinesPage({ data, selectedId, onSelect, onAdd, onChange, onDe
                     min={5}
                     step={5}
                     value={routine.schedule.minutes}
-                    onChange={(e) => setSchedule(routine, { kind: 'interval', minutes: Math.max(5, Number(e.target.value)) })}
+                    onChange={(e) => setSchedule(routine, { kind: 'interval', minutes: Number(e.target.value) || 0 })}
+                    onBlur={() =>
+                      routine.schedule.kind === 'interval' &&
+                      setSchedule(routine, { kind: 'interval', minutes: Math.max(5, Math.floor(routine.schedule.minutes) || 5) })
+                    }
                   />
                 </Field>
               ) : (

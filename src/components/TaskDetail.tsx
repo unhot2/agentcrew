@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { IconArrowUpRight, IconPlayerPlay, IconPlayerStop, IconSubtask, IconTerminal2, IconTrash } from '@tabler/icons-react'
+import type { RunEvent } from '../runTypes'
 import { PRIORITY_LABEL, PRIORITY_ORDER, STATUS_LABEL, STATUS_ORDER, taskKey } from '../taskStore'
 import type { Agent, Project, Task, TaskPriority, TaskStatus } from '../types'
 import { Field } from './AdapterSettings'
@@ -33,6 +35,30 @@ export function TaskDetail({ task, tasks, agents, projects, blockedReason, runEr
       ? { path: assignee.workdir, from: `${assignee.name}의 작업 디렉터리` }
       : null
   const activeRun = task.runs.find((r) => r.status === 'running')
+  const [live, setLive] = useState<{ runId: string; events: RunEvent[] } | null>(null)
+  useEffect(() => {
+    const runId = activeRun?.id
+    if (!runId) {
+      setLive(null)
+      return
+    }
+    const collected: RunEvent[] = []
+    setLive({ runId, events: [] })
+    const source = new EventSource(`/api/runs/${runId}/events`)
+    source.onmessage = (msg) => {
+      try {
+        const ev = JSON.parse(msg.data) as RunEvent
+        collected.push(ev)
+        setLive({ runId, events: [...collected] })
+      } catch {
+        // 잘못된 이벤트 형식은 무시한다
+      }
+    }
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) source.close()
+    }
+    return () => source.close()
+  }, [activeRun?.id])
   const runs = [...task.runs].reverse()
   const totalCost = task.runs.reduce((sum, r) => sum + r.costUsd, 0)
 
@@ -207,7 +233,7 @@ export function TaskDetail({ task, tasks, agents, projects, blockedReason, runEr
                   {r.costUsd > 0 && ` · $${r.costUsd.toFixed(4)}`}
                 </span>
               </summary>
-              <RunLog events={r.events} />
+              <RunLog events={live && live.runId === r.id && live.events.length >= r.events.length ? live.events : r.events} />
             </details>
           )
         })}

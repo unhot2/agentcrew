@@ -7,6 +7,7 @@ import { summarize, type AdapterContext, type AdapterHandle } from '../runner.ts
 
 const MAX_TURNS = 15
 const MAX_READ = 100 * 1024
+const REQUEST_TIMEOUT_MS = 120_000
 
 /** LM Studio 주소는 보통 /v1까지 적고, Ollama는 /v1 없이 적으므로 맞춰 준다 */
 export function openAiBase(baseUrl: string) {
@@ -117,20 +118,24 @@ export function startLocalModel(agent: Agent, ctx: AdapterContext): AdapterHandl
     }
     try {
       if (name === 'list_files') {
-        const dir = inside(agent.workdir, args.path ?? '')
+        const dir = inside(agent.workdir, typeof args.path === 'string' ? args.path : '')
         const entries = readdirSync(dir, { withFileTypes: true }).slice(0, 200)
         return { text: entries.map((e) => (e.isDirectory() ? `${e.name}/` : e.name)).join('\n') || '(비어 있음)', isError: false }
       }
       if (name === 'read_file') {
+        if (typeof args.path !== 'string' || !args.path.trim()) return { text: '읽을 파일 경로(path)를 지정하세요.', isError: true }
         const file = inside(agent.workdir, args.path)
-        const size = statSync(file).size
+        const stat = statSync(file)
+        if (stat.isDirectory()) return { text: '디렉터리는 read_file로 읽을 수 없습니다.', isError: true }
         const text = readFileSync(file, 'utf8').slice(0, MAX_READ)
-        return { text: size > MAX_READ ? `${text}\n…(앞부분 100KB만 읽음)` : text, isError: false }
+        return { text: stat.size > MAX_READ ? `${text}\n…(앞부분 100KB만 읽음)` : text, isError: false }
       }
       if (name === 'write_file') {
+        if (typeof args.path !== 'string' || !args.path.trim()) return { text: '저장할 파일 경로(path)를 지정하세요.', isError: true }
         const file = inside(agent.workdir, args.path)
+        if (file === resolve(agent.workdir)) return { text: '작업 폴더 자체에는 파일을 덮어쓸 수 없습니다.', isError: true }
         mkdirSync(dirname(file), { recursive: true })
-        writeFileSync(file, args.content ?? '')
+        writeFileSync(file, typeof args.content === 'string' ? args.content : '')
         return { text: `${args.path}에 저장했습니다.`, isError: false, path: file }
       }
       if (ctx.agentTools) return await callAgentTool(ctx.agentTools.token, name, args)
@@ -142,10 +147,11 @@ export function startLocalModel(agent: Agent, ctx: AdapterContext): AdapterHandl
 
   const call = async (withTools: boolean) => {
     const url = `${openAiBase(config.baseUrl)}/chat/completions`
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: abort.signal,
+      signal,
       body: JSON.stringify({
         model: config.model,
         messages,
@@ -155,6 +161,7 @@ export function startLocalModel(agent: Agent, ctx: AdapterContext): AdapterHandl
       }),
     }).catch((err: Error) => {
       if (abort.signal.aborted) throw err
+      if (err.name === 'TimeoutError') throw new Error(`모델 응답이 ${REQUEST_TIMEOUT_MS / 1000}초를 넘어 시간 초과됐습니다.`)
       throw new Error(`서버(${config.baseUrl})에 연결하지 못했습니다. 프로그램에서 서버를 켜 주세요.`)
     })
     const body = await res.json().catch(() => ({}))
@@ -199,7 +206,11 @@ export function startLocalModel(agent: Agent, ctx: AdapterContext): AdapterHandl
         ctx.emit({ kind: 'tool_result', isError: result.isError, preview: result.text.slice(0, 400) })
         messages.push({ role: 'tool', tool_call_id: tc.id, content: result.text })
       }
-      if (turn === MAX_TURNS - 1) ctx.emit({ kind: 'stderr', text: `도구 사용이 ${MAX_TURNS}번을 넘어 멈췄습니다.` })
+      if (turn === MAX_TURNS - 1) {
+        const text = `도구 사용이 ${MAX_TURNS}번을 넘어 작업을 마치지 못하고 멈췄습니다.`
+        ctx.emit({ kind: 'result', isError: true, text, costUsd: 0, durationMs: Date.now() - started })
+        throw new Error(text)
+      }
     }
     // 로컬 모델은 API 비용이 들지 않는다
     ctx.emit({ kind: 'result', isError: false, text: lastText, costUsd: 0, durationMs: Date.now() - started })

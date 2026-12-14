@@ -42,11 +42,10 @@ export type Sign = { x: number; y: number; w: number; text: string; color: strin
 export const SIGNS: Sign[] = [
   { x: 14, y: 0, w: 3, text: 'CAFE', color: '#fff5e1', bg: '#6b4423' },
   // 업무 공간 문 바로 위 칸막이 벽
-  { x: PARTITION_X, y: DOOR_ROWS[0] - 1, w: 1, text: '개발팀', color: '#ffffff', bg: '#2e6da4' },
+  { x: PARTITION_X, y: DOOR_ROWS[0] - 1, w: 1, text: '업무실', color: '#ffffff', bg: '#2e6da4' },
   { x: CEO_DOOR_X - 2, y: CEO_ROOM.bottom + 1, w: 2, text: 'CEO', color: '#3a2a0a', bg: '#e8c65a' },
   { x: 0, y: ROOM_WALL_Y, w: 2, text: '서버실', color: '#d6f5e3', bg: '#1f3b2d' },
   { x: 6, y: ROOM_WALL_Y, w: 3, text: '회의실', color: '#ffffff', bg: '#5b4a8a' },
-  { x: CEO_DOOR_X + 1, y: CEO_ROOM.bottom + 1, w: 2, text: '안주영 출입금지', color: '#ffffff', bg: '#c0392b' },
 ]
 
 /** w, h는 차지하는 칸 수 (h는 기본 1) */

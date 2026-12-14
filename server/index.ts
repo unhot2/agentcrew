@@ -1,4 +1,6 @@
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { extname, isAbsolute, relative, resolve } from 'node:path'
 import { createServer as createViteServer } from 'vite'
 import {
   ApiError,
@@ -38,7 +40,32 @@ const PORT = Number(process.env.PORT) || 5180
 // 에이전트가 이 PC에서 명령을 실행하므로 외부에서 접근하지 못하게 로컬에만 연다
 const HOST = '127.0.0.1'
 
-const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' })
+const DIST_DIR = resolve('dist')
+const USE_PROD_DIST = (process.env.NODE_ENV === 'production' || process.argv.includes('--prod')) && existsSync(resolve(DIST_DIR, 'index.html'))
+const vite = USE_PROD_DIST ? null : await createViteServer({ server: { middlewareMode: true }, appType: 'spa' })
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+}
+
+function serveStatic(res: ServerResponse, pathname: string) {
+  const clean = decodeURIComponent(pathname).replace(/^\/+/, '')
+  const candidate = resolve(DIST_DIR, clean || 'index.html')
+  const rel = relative(DIST_DIR, candidate)
+  const safeFile = !rel.startsWith('..') && !isAbsolute(rel) && existsSync(candidate) && statSync(candidate).isFile()
+  const target = safeFile ? candidate : resolve(DIST_DIR, 'index.html')
+  const ext = extname(target)
+  res.writeHead(200, { 'Content-Type': MIME[ext] ?? 'application/octet-stream' })
+  res.end(readFileSync(target))
+}
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -190,8 +217,10 @@ createServer((req, res) => {
         ? sendJson(res, err.status, { error: err.message })
         : sendJson(res, 500, { error: String(err?.message ?? err) }),
     )
-  } else {
+  } else if (vite) {
     vite.middlewares(req, res)
+  } else {
+    serveStatic(res, url.pathname)
   }
 }).listen(PORT, HOST, () => {
   console.log(`AgentCrew: http://localhost:${PORT}`)

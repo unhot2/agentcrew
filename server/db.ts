@@ -27,10 +27,15 @@ export type State = {
   skills: Skill[]
   connectors: Connector[]
   settings: Settings
+  /** 마지막으로 월간 예산을 확인·초기화한 연월 (YYYY-MM) */
+  budgetMonth?: string
 }
 
 const DATA_FILE = resolve(process.env.AGENTCREW_DATA ?? 'data/agentcrew.json')
-const MAX_ACTIVITY = 1000
+export const MAX_ACTIVITY = 1000
+export const MAX_ARTIFACTS = 500
+export const MAX_APPROVAL_HISTORY = 200
+export const MAX_RUNS_PER_TASK = 20
 
 export const DEFAULT_SETTINGS: Settings = {
   workspaceBase: 'C:\\Users\\unhot\\Desktop\\workspace',
@@ -64,6 +69,7 @@ function load(): State {
     artifacts: raw.artifacts ?? [],
     skills: raw.skills ?? [],
     connectors: raw.connectors ?? [],
+    budgetMonth: raw.budgetMonth,
     settings: {
       ...DEFAULT_SETTINGS,
       ...raw.settings,
@@ -74,6 +80,10 @@ function load(): State {
 }
 
 export const state: State = load()
+
+export function monthKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
 
 // 서버가 실행 도중 꺼졌다면 그때 실행 중이던 기록은 끝난 것으로 정리한다
 let recovered = false
@@ -86,9 +96,16 @@ for (const task of state.tasks) {
   }
 }
 for (const agent of state.agents) {
-  if (agent.status !== 'running') continue
-  agent.status = 'idle'
-  recovered = true
+  if (agent.status === 'running') {
+    agent.status = 'idle'
+    recovered = true
+  }
+  if (agent.status !== 'paused' && agent.monthlyBudget > 0 && agent.spentThisMonth >= agent.monthlyBudget) {
+    if (agent.status !== 'over-budget') {
+      agent.status = 'over-budget'
+      recovered = true
+    }
+  }
 }
 
 const changeListeners = new Set<() => void>()
@@ -121,6 +138,33 @@ export function flush() {
 }
 
 if (recovered) flush()
+
+/** 월이 바뀌면 이번 달 사용 금액을 0으로 초기화하고 예산 초과 상태를 해제한다 */
+export function resetMonthlyBudgetIfNeeded(now = new Date()) {
+  const current = monthKey(now)
+  if (!state.budgetMonth) {
+    state.budgetMonth = current
+    persist()
+    return false
+  }
+  if (state.budgetMonth === current) return false
+  state.budgetMonth = current
+  for (const agent of state.agents) {
+    agent.spentThisMonth = 0
+    if (agent.status === 'over-budget') agent.status = 'idle'
+  }
+  log('system', `${current}월이 되어 모든 에이전트의 월간 사용량을 초기화했습니다.`)
+  return true
+}
+
+/** 처리 완료된 승인 기록이 한도를 넘지 않도록 오래된 것부터 정리한다 (pending은 모두 유지) */
+export function trimApprovals() {
+  const pending = state.approvals.filter((a) => a.status === 'pending')
+  const decided = state.approvals.filter((a) => a.status !== 'pending').slice(0, MAX_APPROVAL_HISTORY)
+  if (pending.length + decided.length < state.approvals.length) {
+    state.approvals = [...pending, ...decided].sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
+  }
+}
 
 /** 활동 기록을 남긴다. 오래된 것부터 지워 최대 개수를 유지한다 */
 export function log(type: string, message: string, refs: Omit<ActivityEntry, 'id' | 'at' | 'type' | 'message'> = {}) {

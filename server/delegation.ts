@@ -142,7 +142,14 @@ function openCount(agentId: string) {
 export function lastResult(task: Task, max = 600) {
   const events = task.runs[task.runs.length - 1]?.events ?? []
   const result = [...events].reverse().find((e) => e.kind === 'result')
-  return result && result.kind === 'result' ? result.text.slice(0, max) : ''
+  if (result && result.kind === 'result' && result.text.trim()) return result.text.slice(0, max)
+  // Codex 등 result.text가 비어 있는 어댑터는 assistant text 이벤트를 합쳐서 쓴다
+  const text = events
+    .filter((e): e is Extract<typeof e, { kind: 'text' }> => e.kind === 'text')
+    .map((e) => e.text)
+    .join('\n\n')
+    .trim()
+  return text.slice(0, max)
 }
 
 /** 에이전트 도구 실행. 토큰으로 누가 어떤 작업에서 부르는지 확인한다 */
@@ -304,24 +311,30 @@ export function mcpServerSpec(d: { token: string; apiUrl: string }) {
   }
 }
 
-/** 하위 에이전트가 있는 에이전트에게 덧붙이는 안내. 판단 모델이 켜져 있으면 담당자는 판단 모델이 고른다고 알린다 */
+/** 하위 에이전트가 있는 에이전트에게 덧붙이는 안내. 소규모 작업은 직접 처리하고 필요한 경우만 위임하게 한다 */
 export function delegationGuide() {
   if (routingActive()) {
     return `## 팀에 일 맡기기
-당신에게는 하위 에이전트가 있습니다. agentcrew 도구를 쓸 수 있습니다.
+당신에게는 하위 에이전트가 있습니다. 필요할 때 agentcrew 도구를 쓸 수 있습니다.
 - list_team: 하위 에이전트와 역할을 확인합니다.
 - create_task: 하위 작업을 만들어 맡깁니다. 제목과 자세한 설명(완료 기준 포함)을 넣으면 담당자는 판단 모델이 팀원의 역할을 보고 고릅니다. assignee_id에 추천 담당자를 넣어 두면 판단 모델의 확신이 낮을 때 그 에이전트에게 맡깁니다.
 - list_subtasks: 이 작업에서 맡긴 일의 진행 상황과 결과를 봅니다.
-먼저 작업을 파악하고, 한 사람이 맡을 수 있는 크기로 일을 나눠 하위 작업마다 create_task를 부르세요. 담당자가 제대로 정해지도록 각 작업의 제목과 설명에 무슨 분야의 일인지 분명히 적으세요.
-맡긴 일은 각 에이전트가 자기 차례에 실행합니다. 일을 맡겼으면 기다리지 말고, 누구에게 무엇을 맡겼는지 요약하고 끝내세요.`
+
+위임 기준 (중요):
+- 소규모 작업이거나 한 사람이 몇 단계 안에 끝낼 수 있는 일은 위임하지 말고 직접 처리하세요.
+- 서로 다른 전문 분야를 병렬로 처리해야 하거나 독립적인 큰 단위로 나눌 필요가 있을 때만 create_task로 위임하세요. 작은 일을 잘게 쪼개거나 불필요하게 여러 단계로 넘기지 마세요.
+- 일을 맡겼으면 기다리지 말고, 누구에게 무엇을 맡겼는지 요약하고 끝내세요.`
   }
   return `## 팀에 일 맡기기
-당신에게는 하위 에이전트가 있습니다. agentcrew 도구를 쓸 수 있습니다.
+당신에게는 하위 에이전트가 있습니다. 필요할 때 agentcrew 도구를 쓸 수 있습니다.
 - list_team: 하위 에이전트와 역할을 확인합니다.
 - create_task: 하위 에이전트에게 일을 맡깁니다. 제목, 자세한 설명(완료 기준 포함), 담당 id를 넣습니다.
 - list_subtasks: 이 작업에서 맡긴 일의 진행 상황과 결과를 봅니다.
-먼저 작업을 파악하고, list_team으로 팀을 확인한 뒤 각자의 역할에 맞게 일을 나눠 맡기세요.
-맡긴 일은 각 에이전트가 자기 차례에 실행합니다. 일을 맡겼으면 기다리지 말고, 누구에게 무엇을 맡겼는지 요약하고 끝내세요.`
+
+위임 기준 (중요):
+- 소규모 작업이거나 한 사람이 몇 단계 안에 끝낼 수 있는 일은 위임하지 말고 직접 처리하세요.
+- 서로 다른 전문 분야를 병렬로 처리해야 하거나 독립적인 큰 단위로 나눌 필요가 있을 때만 list_team으로 팀을 확인해 create_task로 위임하세요. 작은 일을 잘게 쪼개거나 불필요하게 여러 단계로 넘기지 마세요.
+- 일을 맡겼으면 기다리지 말고, 누구에게 무엇을 맡겼는지 요약하고 끝내세요.`
 }
 
 /** 팀이 있지만 작업에서 위임을 막았을 때 덧붙이는 안내 */

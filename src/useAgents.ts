@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, type ServerState } from './api'
 import { askConfirm } from './components/ConfirmDialog'
 import { createAgent } from './store'
@@ -22,7 +22,7 @@ function stableStringify(value: unknown): string {
 function editable(agent: Agent | null) {
   if (!agent) return 'null'
   const { spentThisMonth: _spent, lastHeartbeatAt: _beat, ...rest } = agent
-  return stableStringify({ ...rest, status: agent.status === 'running' ? 'idle' : agent.status })
+  return stableStringify({ ...rest, status: agent.status === 'running' || agent.status === 'over-budget' ? 'idle' : agent.status })
 }
 
 /** 에이전트 목록과 에이전트 화면의 편집 상태. 저장 버튼을 눌러야 서버에 저장한다 */
@@ -31,23 +31,32 @@ export function useAgents(agents: Agent[], setList: SetList, settings: ServerSta
   const [draft, setDraft] = useState<Agent | null>(() => agents[0] ?? null)
 
   const saved = agents.find((a) => a.id === selectedId) ?? null
+  const prevSavedRef = useRef<Agent | null>(saved)
   // 새로 추가했지만 아직 저장 안 한 에이전트도 변경 사항으로 본다
   const dirty = draft !== null && editable(draft) !== editable(saved)
 
-  // 서버에서 바뀐 사용 금액과 실행 상태는 편집 중인 값에도 반영한다
+  // 서버나 다른 화면(스킬 삭제, 예산 초기화 등)에서 바뀐 내용을 편집 중인 초안에 반영한다
   useEffect(() => {
+    const prevSaved = prevSavedRef.current
+    prevSavedRef.current = saved
     if (!saved) return
-    setDraft((d) =>
-      d && d.id === saved.id
-        ? {
-            ...d,
-            spentThisMonth: saved.spentThisMonth,
-            lastHeartbeatAt: saved.lastHeartbeatAt,
-            status: saved.status === 'running' || d.status === 'running' ? saved.status : d.status,
-          }
-        : d,
-    )
-  }, [saved?.spentThisMonth, saved?.status, saved?.lastHeartbeatAt])
+    const agentIds = new Set(agents.map((a) => a.id))
+    setDraft((d) => {
+      if (!d || d.id !== saved.id) return d
+      // 저장하지 않은 편집이 없었다면 최신 서버 상태로 그대로 맞춘다
+      if (prevSaved && prevSaved.id === saved.id && editable(d) === editable(prevSaved)) return saved
+      return {
+        ...d,
+        spentThisMonth: saved.spentThisMonth,
+        lastHeartbeatAt: saved.lastHeartbeatAt,
+        reportsTo: d.reportsTo && !agentIds.has(d.reportsTo) ? saved.reportsTo : d.reportsTo,
+        status:
+          saved.status === 'running' || saved.status === 'over-budget' || d.status === 'running' || d.status === 'over-budget'
+            ? saved.status
+            : d.status,
+      }
+    })
+  }, [saved, agents])
 
   const confirmDiscard = async () => !dirty || askConfirm('저장하지 않은 변경 사항을 버릴까요?', { confirmLabel: '버리기' })
 

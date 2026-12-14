@@ -47,16 +47,23 @@ export function descendantIds(agents: Agent[], id: string): Set<string> {
 /** 보고 체계 순서로 펼친 목록과 깊이 */
 export function flattenTree(agents: Agent[]): { agent: Agent; depth: number }[] {
   const ids = new Set(agents.map((a) => a.id))
+  const visited = new Set<string>()
   const out: { agent: Agent; depth: number }[] = []
   const visit = (parent: string | null, depth: number) => {
     for (const a of agents) {
+      if (visited.has(a.id)) continue
       const p = a.reportsTo && ids.has(a.reportsTo) ? a.reportsTo : null
       if (p === parent) {
+        visited.add(a.id)
         out.push({ agent: a, depth })
         visit(a.id, depth + 1)
       }
     }
   }
   visit(null, 0)
+  // 순환 보고 등으로 방문되지 않은 노드가 있더라도 누락하지 않는다
+  for (const a of agents) {
+    if (!visited.has(a.id)) out.push({ agent: a, depth: 0 })
+  }
   return out
 }

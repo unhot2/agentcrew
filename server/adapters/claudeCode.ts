@@ -35,10 +35,18 @@ export function startClaudeCode(agent: Agent, ctx: AdapterContext): AdapterHandl
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', config.permissionMode]
   // 모델을 비워 두면 CLI에 설정된 기본 모델을 쓴다
   if (config.model) args.push('--model', config.model)
+  if (config.effort) args.push('--effort', config.effort)
   if (ctx.systemPrompt.trim()) args.push('--append-system-prompt', ctx.systemPrompt)
-  if (agent.monthlyBudget > 0) {
-    // 남은 예산을 이번 실행의 상한으로 건다
-    args.push('--max-budget-usd', (agent.monthlyBudget - agent.spentThisMonth).toFixed(2))
+  const runCap = config.runBudgetUsd ?? 1
+  const monthlyLeft = agent.monthlyBudget > 0 ? Math.max(0, agent.monthlyBudget - agent.spentThisMonth) : Infinity
+  const cap = runCap > 0 ? Math.min(monthlyLeft, runCap) : monthlyLeft
+  if (Number.isFinite(cap)) {
+    // --resume 시 Claude Code가 세션 누적 비용 기준으로 상한을 계산하므로 앞 실행 비용을 더한다
+    args.push('--max-budget-usd', ((ctx.resumeBaseCostUsd ?? 0) + cap).toFixed(2))
+  }
+  if (config.disableSubagents !== false) {
+    // AgentCrew가 이미 작업을 나누므로 Claude 내부 서브에이전트와 예약 대기 도구는 막아 이중 토큰 소모를 줄인다
+    args.push('--disallowedTools', 'Agent,ScheduleWakeup')
   }
   if (ctx.agentTools) {
     // 에이전트 도구는 화면 없이 실행하므로 허락을 묻지 않고 쓸 수 있게 미리 허용한다
@@ -46,14 +54,30 @@ export function startClaudeCode(agent: Agent, ctx: AdapterContext): AdapterHandl
     args.push('--allowedTools', ctx.agentTools.tools.map((n) => `mcp__agentcrew__${n}`).join(','))
     args.push('--mcp-config', JSON.stringify(mcp))
   }
-  // 승인 후에는 앞 실행의 대화를 이어서 진행한다
+  // 후속 실행 이어가기가 켜진 경우에만 앞 실행의 대화를 이어서 진행한다
   if (ctx.resumeSessionId) args.push('--resume', ctx.resumeSessionId)
 
   // 작업 지시는 인자 대신 stdin으로 넘겨 따옴표, 줄바꿈 문제를 피한다
   const child = spawn(CLAUDE_BIN, args, { cwd: agent.workdir, windowsHide: true, env: { ...process.env, ...ctx.env } })
   child.stdin.end(ctx.prompt)
+  const maxToolCalls = config.maxToolCalls ?? 40
+  let toolCount = 0
+  let stoppedByCap = false
   onLines(child, (line) => {
-    for (const e of parseLine(line, ctx.resumeBaseCostUsd ?? 0)) ctx.emit(e)
+    for (const e of parseLine(line, ctx.resumeBaseCostUsd ?? 0)) {
+      if (e.kind === 'tool') {
+        toolCount++
+        if (maxToolCalls > 0 && toolCount > maxToolCalls) {
+          if (!stoppedByCap) {
+            stoppedByCap = true
+            ctx.emit({ kind: 'error', text: `1회 최대 도구 호출 상한(${maxToolCalls}회)을 넘어 실행을 중지했습니다.` })
+            killTree(child)
+          }
+          continue
+        }
+      }
+      if (!stoppedByCap || e.kind === 'result') ctx.emit(e)
+    }
   })
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', (chunk: string) => {

@@ -18,29 +18,33 @@ export function OrgChartPage({ agents, tasks, onOpenAgent }: Props) {
     tasks.filter((t) => t.assigneeId === agentId && (t.status === 'todo' || t.status === 'in_progress' || t.status === 'in_review'))
       .length
 
-  const renderNodes = (parent: string | null) => (
+  const renderNodes = (parent: string | null, visited = new Set<string>()) => (
     <ul>
-      {childrenOf(parent).map((a) => {
-        const children = childrenOf(a.id)
-        return (
-          <li key={a.id}>
-            <button className="org-node" onClick={() => onOpenAgent(a.id)}>
-              <span className="org-avatar">
-                <span className={`avatar adapter-${a.adapter.type}`}>{initials(a.name)}</span>
-                <span className={`dot status-${a.status}`} title={STATUS_LABEL[a.status]} />
-              </span>
-              <span className="org-node-text">
-                <span className="org-node-name">{a.name || '이름 없음'}</span>
-                <span className="org-node-title">{a.title || '직책 없음'}</span>
-                <span className="org-node-meta">
-                  {adapterLabel(a.adapter.type)} · 작업 {openTasks(a.id)}
+      {childrenOf(parent)
+        .filter((a) => !visited.has(a.id))
+        .map((a) => {
+          const nextVisited = new Set(visited)
+          nextVisited.add(a.id)
+          const children = childrenOf(a.id).filter((c) => !nextVisited.has(c.id))
+          return (
+            <li key={a.id}>
+              <button className="org-node" onClick={() => onOpenAgent(a.id)}>
+                <span className="org-avatar">
+                  <span className={`avatar adapter-${a.adapter.type}`}>{initials(a.name)}</span>
+                  <span className={`dot status-${a.status}`} title={STATUS_LABEL[a.status]} />
                 </span>
-              </span>
-            </button>
-            {children.length > 0 && renderNodes(a.id)}
-          </li>
-        )
-      })}
+                <span className="org-node-text">
+                  <span className="org-node-name">{a.name || '이름 없음'}</span>
+                  <span className="org-node-title">{a.title || '직책 없음'}</span>
+                  <span className="org-node-meta">
+                    {adapterLabel(a.adapter.type)} · 작업 {openTasks(a.id)}
+                  </span>
+                </span>
+              </button>
+              {children.length > 0 && renderNodes(a.id, nextVisited)}
+            </li>
+          )
+        })}
     </ul>
   )
 

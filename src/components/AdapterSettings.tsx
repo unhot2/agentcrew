@@ -121,27 +121,84 @@ function AdapterFields({ value, onChange, models }: Props & { models: string[] }
   switch (value.type) {
     case 'claude-code':
       return (
-        <div className="grid-2">
-          <Field label="모델">
-            <select value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })}>
-              <option value="">CLI 기본 모델</option>
-              {CLAUDE_MODELS.map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="권한 모드">
-            <select
-              value={value.permissionMode}
-              onChange={(e) => onChange({ ...value, permissionMode: e.target.value as typeof value.permissionMode })}
-            >
-              <option value="default">default (매번 확인)</option>
-              <option value="acceptEdits">acceptEdits (편집 자동 승인)</option>
-              <option value="plan">plan (계획만)</option>
-              <option value="bypassPermissions">bypassPermissions (전부 허용)</option>
-            </select>
-          </Field>
-        </div>
+        <>
+          <div className="grid-2">
+            <Field label="모델">
+              <select value={value.model} onChange={(e) => onChange({ ...value, model: e.target.value })}>
+                <option value="">CLI 기본 모델</option>
+                {CLAUDE_MODELS.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="권한 모드">
+              <select
+                value={value.permissionMode}
+                onChange={(e) => onChange({ ...value, permissionMode: e.target.value as typeof value.permissionMode })}
+              >
+                <option value="default">default (매번 확인)</option>
+                <option value="acceptEdits">acceptEdits (편집 자동 승인)</option>
+                <option value="plan">plan (계획만)</option>
+                <option value="bypassPermissions">bypassPermissions (전부 허용)</option>
+              </select>
+            </Field>
+          </div>
+          <div className="grid-3">
+            <Field label="추론 강도" hint="낮출수록 응답 토큰을 아낍니다.">
+              <select
+                value={value.effort ?? ''}
+                onChange={(e) => onChange({ ...value, effort: e.target.value as '' | 'low' | 'medium' | 'high' })}
+              >
+                <option value="">CLI 기본값</option>
+                <option value="low">low (토큰 절약)</option>
+                <option value="medium">medium (보통)</option>
+                <option value="high">high (높음)</option>
+              </select>
+            </Field>
+            <Field label="1회 실행 예산 (USD)" hint="0이면 월 남은 예산만 적용합니다.">
+              <input
+                type="number"
+                min={0}
+                step={0.25}
+                value={value.runBudgetUsd ?? 1}
+                onChange={(e) => onChange({ ...value, runBudgetUsd: Math.max(0, Number(e.target.value) || 0) })}
+              />
+            </Field>
+            <Field label="1회 최대 도구 호출" hint="0이면 제한 없음 (기본 40회).">
+              <input
+                type="number"
+                min={0}
+                step={5}
+                value={value.maxToolCalls ?? 40}
+                onChange={(e) => onChange({ ...value, maxToolCalls: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+              />
+            </Field>
+          </div>
+          <div className="check-list">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={value.disableSubagents !== false}
+                onChange={(e) => onChange({ ...value, disableSubagents: e.target.checked })}
+              />
+              <span>
+                내부 서브에이전트 차단 (Agent, ScheduleWakeup)
+                <span className="muted"> · 에이전트 위임과 겹쳐 토큰이 이중으로 쓰이는 것을 막습니다</span>
+              </span>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!value.resumeOnFollowUp}
+                onChange={(e) => onChange({ ...value, resumeOnFollowUp: e.target.checked })}
+              />
+              <span>
+                후속 실행 시 이전 대화 이어가기 (--resume)
+                <span className="muted"> · 끄면 요약과 결과 파일 경로만 넘겨 새 세션으로 실행해 토큰을 절약합니다</span>
+              </span>
+            </label>
+          </div>
+        </>
       )
     case 'codex':
       return (
@@ -177,7 +234,8 @@ function AdapterFields({ value, onChange, models }: Props & { models: string[] }
                 min={1}
                 max={200}
                 value={value.maxTurns}
-                onChange={(e) => onChange({ ...value, maxTurns: Math.max(1, Number(e.target.value)) })}
+                onChange={(e) => onChange({ ...value, maxTurns: Number(e.target.value) || 0 })}
+                onBlur={() => onChange({ ...value, maxTurns: Math.min(200, Math.max(1, Math.floor(value.maxTurns) || 30)) })}
               />
             </Field>
           </div>
@@ -188,6 +246,7 @@ function AdapterFields({ value, onChange, models }: Props & { models: string[] }
               <span className="muted"> · 화면 없이 실행하므로 끄면 Hermes가 위험하다고 보는 명령은 거절됩니다</span>
             </span>
           </label>
+          <p className="muted">Hermes는 MCP 도구를 지원하지 않아 작업 위임과 작업 중 승인 요청 도구를 사용할 수 없습니다.</p>
         </>
       )
     case 'lmstudio':

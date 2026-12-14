@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 import type { Routine, Task } from '../src/types.ts'
 import { taskKey } from '../src/taskStore.ts'
 import { requestRun, retryWaitingParents } from './api.ts'
-import { log, persist, state } from './db.ts'
+import { log, persist, resetMonthlyBudgetIfNeeded, state } from './db.ts'
 import { RUNNABLE } from './runner.ts'
 import { nextRunAt } from './schedule.ts'
 
 const TICK_MS = 15_000
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3 }
+/** 할 일이 없을 때도 디스크를 덮어쓰지 않도록 확인 시각만 메모리에 둔다 */
+const lastIdleCheck = new Map<string, number>()
 
 /** 거절당한 뒤 고친 적 없는 작업이나 승인을 기다리는 작업은 하트비트가 다시 가져가지 않는다 */
 function blockedByApproval(task: Task) {
@@ -49,17 +51,22 @@ function heartbeat(at: number) {
     if (!agent.heartbeatEnabled || agent.status !== 'idle') continue
     if (!RUNNABLE.has(agent.adapter.type)) continue
     const interval = Math.max(1, agent.heartbeatMinutes) * 60_000
-    if (agent.lastHeartbeatAt && at - Date.parse(agent.lastHeartbeatAt) < interval) continue
-    agent.lastHeartbeatAt = new Date(at).toISOString()
-    persist()
+    const last = Math.max(lastIdleCheck.get(agent.id) ?? 0, agent.lastHeartbeatAt ? Date.parse(agent.lastHeartbeatAt) : 0)
+    if (last && at - last < interval) continue
+    lastIdleCheck.set(agent.id, at)
     const next = state.tasks
       .filter((t) => t.assigneeId === agent.id && t.status === 'todo' && !blockedByApproval(t))
       .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.number - b.number)[0]
-    if (next) requestRun(next, 'heartbeat')
+    if (next) {
+      agent.lastHeartbeatAt = new Date(at).toISOString()
+      persist()
+      requestRun(next, 'heartbeat')
+    }
   }
 }
 
 function tick() {
+  resetMonthlyBudgetIfNeeded()
   if (!state.settings.automationEnabled) return
   const at = Date.now()
   for (const routine of state.routines) {
